@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import toast from 'react-hot-toast'
 import { useNavigate, Link } from 'react-router-dom'
-import { Plus, Pencil, Trash2, History, Search } from 'lucide-react'
+import { Plus, Pencil, Trash2, History, Search, Fuel, Gauge } from 'lucide-react'
 import { vehicleApi, ownerApi, fipeApi } from '../services'
 import PageHeader from '../components/PageHeader'
 import Button from '../components/Button'
@@ -13,15 +13,35 @@ import Modal from '../components/Modal'
 import { PageSpinner, EmptyState } from '../components/Feedback'
 import { FUEL_OPTIONS, formatPlate, formatMileage } from '../lib/utils'
 
+const FUEL_COLORS = {
+  'Gasolina':   'bg-orange-50 text-orange-700',
+  'Etanol':     'bg-green-50 text-green-700',
+  'Flex':       'bg-teal-50 text-teal-700',
+  'Diesel':     'bg-yellow-50 text-yellow-700',
+  'GNV':        'bg-blue-50 text-blue-700',
+  'Elétrico':   'bg-purple-50 text-purple-700',
+  'Híbrido':    'bg-cyan-50 text-cyan-700',
+}
+
+function FuelBadge({ fuel }) {
+  const cls = FUEL_COLORS[fuel] ?? 'bg-gray-100 text-gray-600'
+  return (
+    <span className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full ${cls}`}>
+      <Fuel size={10} />
+      {fuel}
+    </span>
+  )
+}
+
 function VehicleForm({ defaultValues, onSubmit, loading }) {
-  const { register, handleSubmit, formState: { errors }, watch, setValue } = useForm({ defaultValues })
-  const [fipeSearch, setFipeSearch] = useState('')
-  const [fipeResults, setFipeResults] = useState([])
+  const { register, handleSubmit, formState: { errors }, setValue } = useForm({ defaultValues })
+  const [fipeSearch, setFipeSearch]     = useState('')
+  const [fipeResults, setFipeResults]   = useState([])
   const [searchingFipe, setSearchingFipe] = useState(false)
 
   const { data: owners } = useQuery({
     queryKey: ['owners-all'],
-    queryFn: () => ownerApi.list({ limit: 100 }).then((r) => r.data),
+    queryFn: () => ownerApi.list({ limit: 100 }).then(r => r.data),
   })
 
   async function handleFipeSearch() {
@@ -37,10 +57,7 @@ function VehicleForm({ defaultValues, onSubmit, loading }) {
     }
   }
 
-  const fuelNameMap = {
-    'Álcool': 'Etanol',
-    'Gás Natural': 'GNV',
-  }
+  const fuelNameMap = { 'Álcool': 'Etanol', 'Gás Natural': 'GNV' }
 
   function applyFipe(item) {
     const fuelName = item.fuel_name ?? ''
@@ -58,32 +75,43 @@ function VehicleForm({ defaultValues, onSubmit, loading }) {
     setFipeSearch('')
   }
 
-  const ownerOptions = owners?.data?.map((o) => ({ value: o.id, label: o.name })) ?? []
+  const ownerOptions = owners?.data?.map(o => ({ value: o.id, label: o.name })) ?? []
+
+  function normalizeVehicleForm(data) {
+    return {
+      ...data,
+      owner_id: Number(data.owner_id),
+      year:     Number(String(data.year).replace(/\D/g, '')),
+      mileage:  Number(String(data.mileage).replace(/\D/g, '')),
+      plate:    String(data.plate ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''),
+    }
+  }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-      {/* Busca FipeX */}
-      <div className="bg-orange-50 border border-orange-200 rounded-lg p-4 space-y-3">
-        <p className="text-sm font-medium text-orange-800">Consulta FIPE (opcional)</p>
+    <form onSubmit={handleSubmit(d => onSubmit(normalizeVehicleForm(d)))} className="space-y-5">
+      {/* FIPE */}
+      <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 space-y-3">
+        <p className="text-xs font-semibold uppercase tracking-wide text-orange-700">Consulta FIPE (opcional)</p>
         <div className="flex gap-2">
           <input
             value={fipeSearch}
-            onChange={(e) => setFipeSearch(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleFipeSearch())}
+            onChange={e => setFipeSearch(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), handleFipeSearch())}
             placeholder="Ex: Honda Civic 2020..."
-            className="flex-1 border border-orange-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white"
+            className="flex-1 border border-orange-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white"
           />
           <Button type="button" size="sm" onClick={handleFipeSearch} disabled={searchingFipe}>
             {searchingFipe ? 'Buscando...' : 'Buscar'}
           </Button>
         </div>
         {fipeResults.length > 0 && (
-          <div className="border rounded-lg divide-y bg-white max-h-40 overflow-y-auto">
+          <div className="border border-orange-100 rounded-xl divide-y bg-white max-h-40 overflow-y-auto shadow-sm">
             {fipeResults.map((item, i) => (
               <button key={i} type="button"
-                className="w-full text-left px-3 py-2 text-sm hover:bg-orange-50 transition-colors"
+                className="w-full text-left px-3 py-2.5 text-sm hover:bg-orange-50 transition-colors"
                 onClick={() => applyFipe(item)}>
-                <span className="font-medium">{item.make_name ?? item.make?.name}</span> {item.model_name ?? item.model?.name} — {item.model_year}
+                <span className="font-semibold">{item.make_name ?? item.make?.name}</span>{' '}
+                {item.model_name ?? item.model?.name} — {item.model_year}
               </button>
             ))}
           </div>
@@ -98,29 +126,25 @@ function VehicleForm({ defaultValues, onSubmit, loading }) {
           {ownerOptions.length === 0 && (
             <p className="mt-1 text-xs text-amber-600">
               Nenhum proprietário cadastrado.{' '}
-              <Link to="/proprietarios" className="underline font-medium">
-                Cadastrar agora
-              </Link>
+              <Link to="/proprietarios" className="underline font-semibold">Cadastrar agora</Link>
             </p>
           )}
         </div>
         <Input label="Placa" required error={errors.plate?.message}
-          placeholder="ABC1234 ou ABC1D23"
-          className="uppercase"
+          placeholder="ABC1234 ou ABC1D23" className="uppercase"
           {...register('plate', { required: 'Campo obrigatório' })} />
         <Input label="Marca" required error={errors.brand?.message}
           {...register('brand', { required: 'Campo obrigatório' })} />
         <Input label="Modelo" required error={errors.model?.message}
           {...register('model', { required: 'Campo obrigatório' })} />
         <Input label="Ano" type="number" required error={errors.year?.message}
-          {...register('year', { required: 'Campo obrigatório', min: 1950 })} />
+          {...register('year', { required: 'Campo obrigatório', min: 1950, setValueAs: v => String(v ?? '').replace(/\D/g, '') })} />
         <Select label="Combustível" required error={errors.fuel?.message}
           options={FUEL_OPTIONS} placeholder="Selecione..."
           {...register('fuel', { required: 'Campo obrigatório' })} />
         <Input label="Kilometragem" type="number" required error={errors.mileage?.message}
-          {...register('mileage', { required: 'Campo obrigatório', min: 0 })} />
-        <Input label="Observações" className="col-span-2"
-          {...register('notes')} />
+          {...register('mileage', { required: 'Campo obrigatório', min: 0, setValueAs: v => String(v ?? '').replace(/\D/g, '') })} />
+        <Input label="Observações" className="col-span-2" {...register('notes')} />
       </div>
 
       <div className="flex justify-end gap-3 pt-2">
@@ -136,32 +160,34 @@ export default function Veiculos() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
-  const [modal, setModal] = useState(null)
+  const [modal, setModal]   = useState(null)
 
   const { data, isLoading } = useQuery({
     queryKey: ['vehicles', { plate: search || undefined }],
-    queryFn: () => vehicleApi.list(search ? { plate: search } : {}).then((r) => r.data),
+    queryFn: () => vehicleApi.list(search ? { plate: search } : {}).then(r => r.data),
   })
 
   const save = useMutation({
-    mutationFn: (form) =>
+    mutationFn: form =>
       modal.data?.id ? vehicleApi.update(modal.data.id, form) : vehicleApi.create(form),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['vehicles'] })
       toast.success(modal.data?.id ? 'Veículo atualizado!' : 'Veículo cadastrado!')
       setModal(null)
     },
-    onError: (e) => toast.error(e.userMessage),
+    onError: e => toast.error(e.userMessage),
   })
 
   const remove = useMutation({
-    mutationFn: (id) => vehicleApi.remove(id),
+    mutationFn: id => vehicleApi.remove(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['vehicles'] })
       toast.success('Veículo removido.')
     },
-    onError: (e) => toast.error(e.userMessage),
+    onError: e => toast.error(e.userMessage),
   })
+
+  const vehicles = data?.data ?? []
 
   return (
     <div>
@@ -175,67 +201,86 @@ export default function Veiculos() {
         }
       />
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100">
-        <div className="px-4 py-3 border-b flex items-center gap-2">
-          <Search size={16} className="text-gray-400" />
+      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+        {/* Busca */}
+        <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-2">
+          <Search size={15} className="text-gray-400 flex-shrink-0" />
           <input
-            className="flex-1 text-sm outline-none placeholder-gray-400"
+            className="flex-1 text-sm outline-none placeholder-gray-400 bg-transparent"
             placeholder="Buscar por placa (ex: ABC1234)..."
             value={search}
-            onChange={(e) => setSearch(e.target.value.toUpperCase())}
+            onChange={e => setSearch(e.target.value.toUpperCase())}
           />
         </div>
 
-        {isLoading ? <PageSpinner /> : data?.data?.length === 0 ? <EmptyState /> : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-gray-500 border-b">
-                <th className="px-6 py-3 font-medium">Placa</th>
-                <th className="px-6 py-3 font-medium">Veículo</th>
-                <th className="px-6 py-3 font-medium">Combustível</th>
-                <th className="px-6 py-3 font-medium">Km</th>
-                <th className="px-6 py-3 font-medium">Proprietário</th>
-                <th className="px-6 py-3" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-50">
-              {data?.data?.map((v) => (
-                <tr key={v.id} className="hover:bg-gray-50">
-                  <td className="px-6 py-3 font-mono font-bold text-gray-900">{formatPlate(v.plate)}</td>
-                  <td className="px-6 py-3">{v.brand} {v.model} <span className="text-gray-400">{v.year}</span></td>
-                  <td className="px-6 py-3 text-gray-600">{v.fuel}</td>
-                  <td className="px-6 py-3 text-gray-600">{formatMileage(v.mileage)}</td>
-                  <td className="px-6 py-3">{v.owner?.name}</td>
-                  <td className="px-6 py-3">
-                    <div className="flex items-center gap-2 justify-end">
-                      <Button size="sm" variant="ghost" title="Histórico"
-                        onClick={() => navigate(`/veiculos/${v.id}/historico`)}>
-                        <History size={14} />
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setModal({ mode: 'edit', data: v })}>
-                        <Pencil size={14} />
-                      </Button>
-                      <Button size="sm" variant="danger"
-                        onClick={() => { if (confirm('Remover veículo?')) remove.mutate(v.id) }}>
-                        <Trash2 size={14} />
-                      </Button>
-                    </div>
-                  </td>
+        {isLoading ? <PageSpinner /> : vehicles.length === 0 ? <EmptyState /> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-gray-400 uppercase tracking-wide border-b border-gray-100">
+                  <th className="px-6 py-3 font-medium">Placa</th>
+                  <th className="px-6 py-3 font-medium">Veículo</th>
+                  <th className="px-6 py-3 font-medium">Combustível</th>
+                  <th className="px-6 py-3 font-medium">Km</th>
+                  <th className="px-6 py-3 font-medium">Proprietário</th>
+                  <th className="px-6 py-3" />
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {vehicles.map((v, i) => (
+                  <tr key={v.id}
+                    className={`border-b border-gray-50 hover:bg-orange-50/40 transition-colors ${i === vehicles.length - 1 ? 'border-b-0' : ''}`}>
+                    <td className="px-6 py-4">
+                      <span className="font-mono font-bold text-gray-900 tracking-wider bg-gray-100 px-2.5 py-1 rounded-lg text-xs">
+                        {formatPlate(v.plate)}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4">
+                      <span className="font-semibold text-gray-900">{v.brand} {v.model}</span>
+                      <span className="text-gray-400 ml-1.5 text-xs">{v.year}</span>
+                    </td>
+                    <td className="px-6 py-4"><FuelBadge fuel={v.fuel} /></td>
+                    <td className="px-6 py-4">
+                      <span className="inline-flex items-center gap-1 text-gray-500 text-xs">
+                        <Gauge size={12} className="text-gray-400" />
+                        {formatMileage(v.mileage)}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 text-gray-600">{v.owner?.name}</td>
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-1 justify-end">
+                        <button
+                          title="Histórico"
+                          onClick={() => navigate(`/veiculos/${v.id}/historico`)}
+                          className="p-2 rounded-lg text-gray-400 hover:bg-blue-50 hover:text-blue-600 transition-colors">
+                          <History size={14} />
+                        </button>
+                        <button
+                          title="Editar"
+                          onClick={() => setModal({ mode: 'edit', data: v })}
+                          className="p-2 rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors">
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          title="Remover"
+                          onClick={() => { if (confirm('Remover veículo?')) remove.mutate(v.id) }}
+                          className="p-2 rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors">
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
 
       <Modal open={!!modal} title={modal?.data?.id ? 'Editar veículo' : 'Novo veículo'}
         onClose={() => setModal(null)} size="lg">
         {modal && (
-          <VehicleForm
-            defaultValues={modal.data}
-            onSubmit={(data) => save.mutate(data)}
-            loading={save.isPending}
-          />
+          <VehicleForm defaultValues={modal.data} onSubmit={d => save.mutate(d)} loading={save.isPending} />
         )}
       </Modal>
     </div>

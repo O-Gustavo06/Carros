@@ -229,7 +229,7 @@ function ItensOrcamento({ orc, onClose }) {
       </form>
 
       {/* Lista de itens */}
-      <div className="border border-gray-100 rounded-xl overflow-hidden">
+      <div className="border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs text-gray-400 uppercase tracking-wide bg-gray-50 border-b">
@@ -299,10 +299,22 @@ function ItensOrcamento({ orc, onClose }) {
 // ── Página principal ──────────────────────────────────────────────────────────
 export default function Orcamentos() {
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const [search, setSearch]         = useState('')
   const [filterStatus, setFilterStatus] = useState('')
   const [modal, setModal]           = useState(null)
   const [itensModal, setItensModal] = useState(null)
+
+  const converter = useMutation({
+    mutationFn: id => orcamentoApi.converter(id),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['orcamentos'] })
+      qc.invalidateQueries({ queryKey: ['service-orders'] })
+      toast.success('Orçamento convertido em OS!')
+      navigate('/ordens-servico')
+    },
+    onError: e => toast.error(e?.response?.data?.message ?? e?.userMessage ?? 'Erro ao converter'),
+  })
 
   const { data, isLoading } = useQuery({
     queryKey: ['orcamentos', { search, status: filterStatus || undefined }],
@@ -412,6 +424,21 @@ export default function Orcamentos() {
                           className="p-2 rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors">
                           <Pencil size={14} />
                         </button>
+                        {orc.status !== 'Convertido' && orc.status !== 'Recusado' && (
+                          <button
+                            title="Converter em Ordem de Serviço"
+                            onClick={() => {
+                              if (confirm('Converter este orçamento em Ordem de Serviço?')) {
+                                converter.mutate(orc.id)
+                              }
+                            }}
+                            disabled={converter.isPending}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-50 text-orange-700 hover:bg-orange-500 hover:text-white text-xs font-semibold border border-orange-200 hover:border-orange-500 transition-colors disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <ArrowRightCircle size={13} />
+                            Criar OS
+                          </button>
+                        )}
                         <button title="Remover"
                           onClick={() => { if (confirm('Remover orçamento?')) remove.mutate(orc.id) }}
                           className="p-2 rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors">

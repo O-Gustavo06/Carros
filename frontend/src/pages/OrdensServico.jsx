@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import toast from 'react-hot-toast'
-import { Plus, Pencil, Trash2, Eye, Search, Printer, X, ChevronDown, CheckCircle2, Clock, AlertCircle, Wrench } from 'lucide-react'
+import { Plus, Pencil, Trash2, Search, Printer, X, ChevronDown, CheckCircle2, Clock, AlertCircle, Wrench, Package, Info } from 'lucide-react'
 import { serviceOrderApi, vehicleApi, estoqueApi } from '../services'
 import PageHeader from '../components/PageHeader'
 import Button from '../components/Button'
@@ -57,12 +57,16 @@ function PrintPreview({ order, onClose }) {
   injectPrintStyle()
 
   function handlePrint() {
-    // Mostra o div de impressão, imprime, depois oculta
-    const el = document.getElementById('os-print-root')
-    if (el) {
-      el.innerHTML = ref.current.innerHTML
-      window.print()
+    // Cria/reutiliza container diretamente no body para escapar do root do React
+    let el = document.getElementById('os-print-root')
+    if (!el) {
+      el = document.createElement('div')
+      el.id = 'os-print-root'
+      document.body.appendChild(el)
     }
+    el.innerHTML = ref.current.innerHTML
+    window.print()
+    el.innerHTML = ''
   }
 
   const items = order.items ?? []
@@ -70,9 +74,6 @@ function PrintPreview({ order, onClose }) {
 
   return (
     <>
-      {/* DOM oculto que será exibido no print */}
-      <div id="os-print-root" />
-
       <div className="space-y-5">
         {/* Preview visual */}
         <div ref={ref} className="border border-gray-200 rounded-xl p-6 bg-gray-50 text-sm space-y-4 font-sans">
@@ -301,28 +302,34 @@ function OrderForm({ defaultValues, onSubmit, loading }) {
 }
 
 // ── ItemsPanel ────────────────────────────────────────────────────────────────
-function ItemsPanel({ order, onClose }) {
+function ItemsPanel({ order, onClose, forceAba }) {
   const qc = useQueryClient()
-  const { register, handleSubmit, reset, watch, setValue } = useForm()
-  const tipoSelecionado = watch('type')
+  const [aba, setAba] = useState(forceAba ?? 'servicos')
 
-  // Lista de produtos do estoque para o seletor de peças
+  // ── Formulário de serviço ─────────────────────────────────────────────────
+  const formServ = useForm({ defaultValues: { quantity: 1 } })
+
+  // ── Formulário de peça ────────────────────────────────────────────────────
+  const formPeca = useForm({ defaultValues: { quantity: 1 } })
+  const [produtoSelecionado, setProdutoSelecionado] = useState(null)
+  const [buscaPeca, setBuscaPeca] = useState('')
+
   const { data: estoqueData } = useQuery({
     queryKey: ['estoque-select'],
     queryFn: () => estoqueApi.list({ limit: 200 }).then(r => r.data),
   })
   const produtos = estoqueData?.data ?? []
+  const produtosFiltrados = produtos.filter(p =>
+    !buscaPeca || p.nome.toLowerCase().includes(buscaPeca.toLowerCase()) || p.codigo.toLowerCase().includes(buscaPeca.toLowerCase())
+  )
 
-  function handleProdutoSelect(e) {
-    const id = e.target.value
-    const prod = produtos.find(p => String(p.id) === String(id))
-    if (prod) {
-      setValue('description', prod.nome)
-      setValue('unit_price',  prod.venda)
-      setValue('estoque_id',  prod.id)
-    } else {
-      setValue('estoque_id', null)
-    }
+  function selecionarProduto(p) {
+    setProdutoSelecionado(p)
+    formPeca.setValue('description', p.nome)
+    formPeca.setValue('unit_price', p.venda)
+    formPeca.setValue('estoque_id', p.id)
+    formPeca.setValue('quantity', 1)
+    setBuscaPeca('')
   }
 
   function normalizeItemForm(data) {
@@ -335,13 +342,20 @@ function ItemsPanel({ order, onClose }) {
 
   const addItem = useMutation({
     mutationFn: data => serviceOrderApi.addItem(order.id, data),
-    onSuccess: () => {
+    onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['service-orders'] })
       qc.invalidateQueries({ queryKey: ['service-order', String(order.id)] })
-      reset()
-      toast.success('Item adicionado!')
+      qc.invalidateQueries({ queryKey: ['estoque-select'] })
+      qc.invalidateQueries({ queryKey: ['estoque'] })
+      formServ.reset({ quantity: 1 })
+      formPeca.reset({ quantity: 1 })
+      setProdutoSelecionado(null)
+      const msg = vars.type === 'Peça' && order.status === 'Em andamento'
+        ? 'Peça adicionada e estoque baixado!'
+        : 'Item adicionado!'
+      toast.success(msg)
     },
-    onError: e => toast.error(e.userMessage),
+    onError: e => toast.error(e?.response?.data?.message ?? e?.userMessage ?? 'Erro'),
   })
 
   const removeItem = useMutation({
@@ -349,9 +363,11 @@ function ItemsPanel({ order, onClose }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['service-orders'] })
       qc.invalidateQueries({ queryKey: ['service-order', String(order.id)] })
+      qc.invalidateQueries({ queryKey: ['estoque-select'] })
+      qc.invalidateQueries({ queryKey: ['estoque'] })
       toast.success('Item removido.')
     },
-    onError: e => toast.error(e.userMessage),
+    onError: e => toast.error(e?.userMessage ?? 'Erro'),
   })
 
   const { data: orderDetail } = useQuery({
@@ -359,105 +375,232 @@ function ItemsPanel({ order, onClose }) {
     queryFn: () => serviceOrderApi.get(order.id).then(r => r.data),
   })
 
-  const items = orderDetail?.items ?? order.items ?? []
-  const total = orderDetail?.total ?? order.total ?? 0
+  const items  = orderDetail?.items ?? order.items ?? []
+  const total  = orderDetail?.total ?? order.total ?? 0
+  const emAndamento = order.status === 'Em andamento'
+
+  const servicos = items.filter(i => i.type === 'Serviço')
+  const pecas    = items.filter(i => i.type === 'Peça')
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center gap-3 pb-1">
+      {/* Cabeçalho */}
+      <div className="flex items-center gap-3">
         <span className="font-mono font-bold text-orange-500">#{order.id}</span>
         <span className="text-gray-400">—</span>
         <span className="font-bold text-gray-800">{formatPlate(order.vehicle?.plate)}</span>
         <span className="text-sm text-gray-500">{order.vehicle?.brand} {order.vehicle?.model}</span>
+        <span className={`ml-auto text-xs px-2.5 py-1 rounded-full font-semibold ring-1 ${
+          emAndamento ? 'bg-yellow-50 text-yellow-700 ring-yellow-200' : 'bg-gray-50 text-gray-500 ring-gray-200'
+        }`}>{order.status}</span>
       </div>
 
-      {/* Adicionar item */}
-      <form onSubmit={handleSubmit(d => addItem.mutate(normalizeItemForm(d)))}
-        className="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-3">
-        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Adicionar item</p>
-        <div className="grid grid-cols-2 gap-3">
-          <Select label="Tipo" options={ITEM_TYPE_OPTIONS} required
-            {...register('type', { required: true })} />
-          <Input label="Qtd" type="number" step="0.01" defaultValue="1" required
-            {...register('quantity', { required: true, min: 0.01 })} />
+      {/* Abas — só exibe quando ItemsPanel é usado standalone */}
+      {!forceAba && (
+        <div className="flex border-b border-gray-200">
+          <button
+            onClick={() => setAba('servicos')}
+            className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors -mb-px ${
+              aba === 'servicos' ? 'border-orange-500 text-orange-600' : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            Serviços <span className="ml-1.5 text-xs bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded-full">{servicos.length}</span>
+          </button>
+          <button
+            onClick={() => setAba('pecas')}
+            className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors -mb-px flex items-center gap-1.5 ${
+              aba === 'pecas' ? 'border-orange-500 text-orange-600' : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            <Package size={14} /> Peças Utilizadas
+            <span className="text-xs bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded-full">{pecas.length}</span>
+          </button>
+        </div>
+      )}
 
-          {/* Seletor do estoque (só para Peça) */}
-          {tipoSelecionado === 'Peça' && produtos.length > 0 && (
-            <div className="col-span-2">
-              <label className="text-xs font-semibold uppercase tracking-wide text-gray-500 block mb-1.5">
-                Selecionar do estoque <span className="text-gray-300 font-normal">(opcional)</span>
-              </label>
-              <select onChange={handleProdutoSelect}
-                className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white">
-                <option value="">— buscar produto do estoque —</option>
-                {produtos.map(p => (
-                  <option key={p.id} value={p.id}>
-                    [{p.codigo}] {p.nome} — estoque: {p.estoque}
-                  </option>
-                ))}
-              </select>
-              <input type="hidden" {...register('estoque_id')} />
+      {/* ── ABA SERVIÇOS ─────────────────────────────────────────────────────── */}
+      {aba === 'servicos' && (
+        <div className="space-y-4">
+          <form onSubmit={formServ.handleSubmit(d => addItem.mutate(normalizeItemForm({ ...d, type: 'Serviço' })))}
+            className="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Adicionar serviço</p>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="col-span-2">
+                <Input label="Descrição do serviço" required {...formServ.register('description', { required: true })} />
+              </div>
+              <Input label="Qtd" type="number" step="0.01" required {...formServ.register('quantity', { required: true, min: 0.01 })} />
+              <Input label="Valor unitário (R$)" type="number" step="0.01" required {...formServ.register('unit_price', { required: true, min: 0 })} />
+            </div>
+            <Button type="submit" size="sm" disabled={addItem.isPending}>
+              <Plus size={14} /> Adicionar serviço
+            </Button>
+          </form>
+
+          {/* Lista de serviços */}
+          <ItemTable items={servicos} onRemove={id => removeItem.mutate(id)} total={null} />
+        </div>
+      )}
+
+      {/* ── ABA PEÇAS ────────────────────────────────────────────────────────── */}
+      {aba === 'pecas' && (
+        <div className="space-y-4">
+          {/* Aviso de baixa automática */}
+          {emAndamento && (
+            <div className="flex items-start gap-2.5 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+              <Info size={15} className="text-amber-500 flex-shrink-0 mt-0.5" />
+              <p className="text-xs text-amber-700 leading-relaxed">
+                Esta OS está <strong>Em andamento</strong>. Ao adicionar uma peça do estoque, a quantidade será
+                descontada automaticamente. Ao remover, o estoque é restaurado.
+              </p>
             </div>
           )}
 
-          <div className="col-span-2">
-            <Input label="Descrição" required
-              {...register('description', { required: true })} />
-          </div>
-          <Input label="Valor unitário (R$)" type="number" step="0.01" required
-            {...register('unit_price', { required: true, min: 0 })} />
-        </div>
-        <Button type="submit" size="sm" disabled={addItem.isPending}>
-          <Plus size={14} /> Adicionar
-        </Button>
-      </form>
+          <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Adicionar peça</p>
 
-      {/* Lista */}
-      <div className="border border-gray-100 rounded-xl overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-xs text-gray-400 uppercase tracking-wide bg-gray-50 border-b">
-              <th className="px-4 py-3">Tipo</th>
-              <th className="px-4 py-3">Descrição</th>
-              <th className="px-4 py-3 text-right">Qtd</th>
-              <th className="px-4 py-3 text-right">Unit.</th>
-              <th className="px-4 py-3 text-right">Subtotal</th>
-              <th className="px-4 py-3" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-50">
-            {items.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400 text-sm">Nenhum item ainda.</td></tr>
+            {/* Busca no estoque */}
+            {!produtoSelecionado ? (
+              <div>
+                <label className="text-xs font-semibold uppercase tracking-wide text-gray-500 block mb-1.5">
+                  Selecionar do estoque
+                </label>
+                <input
+                  value={buscaPeca}
+                  onChange={e => setBuscaPeca(e.target.value)}
+                  placeholder="Buscar por nome ou código..."
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white mb-2"
+                />
+                {produtosFiltrados.length > 0 && (
+                  <div className="border border-gray-100 rounded-xl overflow-hidden bg-white shadow-sm max-h-44 overflow-y-auto">
+                    {produtosFiltrados.map(p => (
+                      <button key={p.id} type="button"
+                        onClick={() => selecionarProduto(p)}
+                        className="w-full text-left px-4 py-2.5 text-sm hover:bg-orange-50 transition-colors flex items-center justify-between border-b border-gray-50 last:border-0">
+                        <div>
+                          <span className="font-semibold text-gray-800">{p.nome}</span>
+                          <span className="ml-2 font-mono text-xs text-gray-400">{p.codigo}</span>
+                        </div>
+                        <div className="text-right flex-shrink-0 ml-4">
+                          <span className={`text-xs font-bold ${p.estoque === 0 ? 'text-red-500' : p.estoque <= p.minimo ? 'text-yellow-600' : 'text-green-600'}`}>
+                            {p.estoque} un.
+                          </span>
+                          <span className="ml-2 text-xs text-gray-500">{formatCurrency(p.venda)}</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {buscaPeca && produtosFiltrados.length === 0 && (
+                  <p className="text-xs text-gray-400 text-center py-2">Nenhum produto encontrado.</p>
+                )}
+                <div className="mt-2 pt-2 border-t border-dashed border-gray-200">
+                  <p className="text-xs text-gray-400 mb-2">Ou adicionar manualmente (sem vincular estoque):</p>
+                  <form onSubmit={formPeca.handleSubmit(d => addItem.mutate(normalizeItemForm({ ...d, type: 'Peça', estoque_id: null, description: d.description || 'Peça avulsa' })))}
+                    className="grid grid-cols-2 gap-2">
+                    <input type="hidden" {...formPeca.register('description')} />
+                    <Input label="Qtd" type="number" step="0.01" required {...formPeca.register('quantity', { required: true, min: 0.01 })} />
+                    <Input label="Valor unitário (R$)" type="number" step="0.01" required {...formPeca.register('unit_price', { required: true, min: 0 })} />
+                    <div className="col-span-2 flex justify-end">
+                      <Button type="submit" size="sm" variant="ghost" disabled={addItem.isPending}>
+                        <Plus size={14} /> Adicionar manual
+                      </Button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            ) : (
+              /* Produto selecionado: formulário de quantidade */
+              <form onSubmit={formPeca.handleSubmit(d => addItem.mutate(normalizeItemForm({ ...d, type: 'Peça' })))}
+                className="space-y-3">
+                <input type="hidden" {...formPeca.register('estoque_id')} />
+                <div className="flex items-center justify-between bg-white border border-orange-200 rounded-xl px-4 py-3">
+                  <div>
+                    <p className="font-bold text-sm text-gray-900">{produtoSelecionado.nome}</p>
+                    <p className="text-xs text-gray-400 mt-0.5">
+                      {produtoSelecionado.codigo} · Estoque disponível:
+                      <span className={`ml-1 font-bold ${produtoSelecionado.estoque === 0 ? 'text-red-500' : 'text-green-600'}`}>
+                        {produtoSelecionado.estoque} un.
+                      </span>
+                    </p>
+                  </div>
+                  <button type="button" onClick={() => { setProdutoSelecionado(null); formPeca.reset({ quantity: 1 }) }}
+                    className="text-xs text-gray-400 hover:text-gray-600 ml-4">Trocar</button>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Input label="Qtd a utilizar" type="number" step="1" min="1" max={produtoSelecionado.estoque || undefined} required
+                    {...formPeca.register('quantity', { required: true, min: 1 })} />
+                  <Input label="Valor unitário (R$)" type="number" step="0.01" required
+                    {...formPeca.register('unit_price', { required: true, min: 0 })} />
+                  <input type="hidden" {...formPeca.register('description')} />
+                </div>
+                <Button type="submit" size="sm" disabled={addItem.isPending || produtoSelecionado.estoque === 0}>
+                  <Plus size={14} />
+                  {emAndamento ? 'Adicionar e baixar estoque' : 'Adicionar peça'}
+                </Button>
+                {produtoSelecionado.estoque === 0 && (
+                  <p className="text-xs text-red-500">Produto sem estoque disponível.</p>
+                )}
+              </form>
             )}
-            {items.map(item => (
-              <tr key={item.id} className="hover:bg-gray-50 transition-colors">
-                <td className="px-4 py-3">
-                  <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
-                    item.type === 'Peça' ? 'bg-blue-50 text-blue-700' : 'bg-purple-50 text-purple-700'
-                  }`}>{item.type}</span>
-                </td>
-                <td className="px-4 py-3 text-gray-700">{item.description}</td>
-                <td className="px-4 py-3 text-right text-gray-600">{item.quantity}</td>
-                <td className="px-4 py-3 text-right text-gray-600">{formatCurrency(item.unit_price)}</td>
-                <td className="px-4 py-3 text-right font-semibold text-gray-900">{formatCurrency(item.subtotal)}</td>
-                <td className="px-4 py-3">
-                  <button onClick={() => removeItem.mutate(item.id)}
-                    className="p-1.5 rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors">
-                    <X size={14} />
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
+          </div>
+
+          {/* Lista de peças */}
+          <ItemTable items={pecas} onRemove={id => removeItem.mutate(id)} total={null} />
+        </div>
+      )}
+
+      {/* Total geral */}
+      <div className="flex items-center justify-between border-t border-gray-200 pt-4">
+        <span className="text-sm font-semibold text-gray-500">Total da OS</span>
+        <span className="text-lg font-bold text-gray-900">{formatCurrency(total)}</span>
+      </div>
+    </div>
+  )
+}
+
+// ── Tabela de itens reutilizável ──────────────────────────────────────────────
+function ItemTable({ items, onRemove, total }) {
+  return (
+    <div className="border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left text-xs text-gray-400 uppercase tracking-wide bg-gray-50 border-b">
+            <th className="px-4 py-3">Descrição</th>
+            <th className="px-4 py-3 text-right">Qtd</th>
+            <th className="px-4 py-3 text-right">Unit.</th>
+            <th className="px-4 py-3 text-right">Subtotal</th>
+            <th className="px-4 py-3" />
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-50">
+          {items.length === 0 && (
+            <tr><td colSpan={5} className="px-4 py-8 text-center text-gray-400 text-sm">Nenhum item ainda.</td></tr>
+          )}
+          {items.map(item => (
+            <tr key={item.id} className="hover:bg-gray-50 transition-colors">
+              <td className="px-4 py-3 text-gray-700">{item.description}</td>
+              <td className="px-4 py-3 text-right text-gray-600">{item.quantity}</td>
+              <td className="px-4 py-3 text-right text-gray-600">{formatCurrency(item.unit_price)}</td>
+              <td className="px-4 py-3 text-right font-semibold text-gray-900">{formatCurrency(item.subtotal)}</td>
+              <td className="px-4 py-3">
+                <button onClick={() => onRemove(item.id)}
+                  className="p-1.5 rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors">
+                  <X size={14} />
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+        {total !== null && (
           <tfoot>
             <tr className="border-t-2 border-gray-200 bg-gray-50">
-              <td colSpan={4} className="px-4 py-3 text-right font-semibold text-gray-700 text-sm">Total</td>
+              <td colSpan={3} className="px-4 py-3 text-right font-semibold text-gray-700 text-sm">Total</td>
               <td className="px-4 py-3 text-right font-bold text-gray-900 text-base">{formatCurrency(total)}</td>
               <td />
             </tr>
           </tfoot>
-        </table>
-      </div>
+        )}
+      </table>
     </div>
   )
 }
@@ -479,12 +622,47 @@ function StatusChip({ status }) {
   )
 }
 
+// ── Modal unificado de edição de OS (dados + serviços + peças) ───────────────
+function OSModalEditar({ order, onSave, saving, onClose }) {
+  const [aba, setAba] = useState('dados')
+
+  const abas = [
+    { key: 'dados', label: 'Dados da OS' },
+    { key: 'pecas', label: 'Peças Utilizadas', icon: Package },
+  ]
+
+  return (
+    <Modal open title="Editar OS" onClose={onClose} size="xl">
+      {/* Navegação por abas */}
+      <div className="flex border-b border-gray-200 -mx-6 px-6 mb-5">
+        {abas.map(a => (
+          <button key={a.key} onClick={() => setAba(a.key)}
+            className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors -mb-px ${
+              aba === a.key
+                ? 'border-orange-500 text-orange-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}>
+            {a.icon && <a.icon size={14} />}
+            {a.label}
+          </button>
+        ))}
+      </div>
+
+      {aba === 'dados' && (
+        <OrderForm defaultValues={order} onSubmit={d => { onSave(d); }} loading={saving} />
+      )}
+      {aba === 'pecas' && (
+        <ItemsPanel order={order} onClose={onClose} forceAba="pecas" />
+      )}
+    </Modal>
+  )
+}
+
 // ── Página principal ──────────────────────────────────────────────────────────
 export default function OrdensServico() {
   const qc = useQueryClient()
   const [filterStatus, setFilterStatus] = useState('')
-  const [modal, setModal]           = useState(null)
-  const [itemsModal, setItemsModal] = useState(null)
+  const [modal, setModal]     = useState(null)
   const [printModal, setPrintModal] = useState(null)
 
   const { data, isLoading } = useQuery({
@@ -549,85 +727,83 @@ export default function OrdensServico() {
         </div>
 
         {isLoading ? <PageSpinner /> : data?.data?.length === 0 ? <EmptyState /> : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs text-gray-400 uppercase tracking-wide border-b border-gray-100">
-                  <th className="px-6 py-3 font-medium">Nº</th>
-                  <th className="px-6 py-3 font-medium">Veículo</th>
-                  <th className="px-6 py-3 font-medium">Proprietário</th>
-                  <th className="px-6 py-3 font-medium">Status</th>
-                  <th className="px-6 py-3 font-medium">Abertura</th>
-                  <th className="px-6 py-3 font-medium text-right">Total</th>
-                  <th className="px-6 py-3" />
-                </tr>
-              </thead>
-              <tbody>
-                {data?.data?.map((os, i) => (
-                  <tr key={os.id}
-                    className={`border-b border-gray-50 hover:bg-orange-50/40 transition-colors ${i === data.data.length - 1 ? 'border-b-0' : ''}`}>
-                    <td className="px-6 py-4 font-mono text-xs text-gray-400">#{os.id}</td>
-                    <td className="px-6 py-4">
-                      <span className="font-mono font-bold text-gray-900 text-xs tracking-wider">
-                        {formatPlate(os.vehicle?.plate)}
-                      </span>
-                      <span className="text-gray-400 ml-2 text-xs">
-                        {os.vehicle?.brand} {os.vehicle?.model}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-gray-600">{os.vehicle?.owner?.name}</td>
-                    <td className="px-6 py-4"><StatusChip status={os.status} /></td>
-                    <td className="px-6 py-4 text-gray-400 text-xs">{formatDateTime(os.opened_at)}</td>
-                    <td className="px-6 py-4 text-right font-bold text-gray-900">{formatCurrency(os.total)}</td>
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-1 justify-end">
-                        <button
-                          title="Ver itens"
-                          onClick={() => setItemsModal(os)}
-                          className="p-2 rounded-lg text-gray-400 hover:bg-blue-50 hover:text-blue-600 transition-colors">
-                          <Eye size={14} />
-                        </button>
-                        <button
-                          title="Imprimir OS"
-                          onClick={() => setPrintModal(os)}
-                          className="p-2 rounded-lg text-gray-400 hover:bg-orange-50 hover:text-orange-600 transition-colors">
-                          <Printer size={14} />
-                        </button>
-                        <button
-                          title="Editar"
-                          onClick={() => setModal({ mode: 'edit', data: os })}
-                          className="p-2 rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors">
-                          <Pencil size={14} />
-                        </button>
-                        <button
-                          title="Remover"
-                          onClick={() => { if (confirm('Remover esta OS?')) remove.mutate(os.id) }}
-                          className="p-2 rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors">
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="p-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {data?.data?.map(os => (
+              <div key={os.id}
+                className="bg-white border border-gray-100 rounded-2xl shadow-sm hover:shadow-md transition-shadow flex flex-col">
+
+                {/* Topo: número + status */}
+                <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-gray-100">
+                  <span className="font-mono text-xs text-gray-400 font-semibold">OS #{os.id}</span>
+                  <StatusChip status={os.status} />
+                </div>
+
+                {/* Veículo + cliente */}
+                <div className="px-5 py-3 flex-1 space-y-2">
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-mono font-bold text-gray-900 text-sm tracking-wider">
+                      {formatPlate(os.vehicle?.plate)}
+                    </span>
+                    <span className="text-xs text-gray-400 truncate">
+                      {os.vehicle?.brand} {os.vehicle?.model}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-gray-600 font-medium">{os.vehicle?.owner?.name ?? '—'}</span>
+                    <span className="text-xs text-gray-400">{formatDateTime(os.opened_at)}</span>
+                  </div>
+
+                  {os.diagnosis && (
+                    <p className="text-xs text-gray-400 line-clamp-1 italic">"{os.diagnosis}"</p>
+                  )}
+                </div>
+
+                {/* Total + ações */}
+                <div className="px-5 pb-4 flex items-center justify-between border-t border-gray-100 pt-3">
+                  <div>
+                    <p className="text-xs text-gray-400">Total</p>
+                    <p className="text-base font-bold text-gray-900">{formatCurrency(os.total)}</p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button title="Imprimir OS" onClick={() => setPrintModal(os)}
+                      className="p-2 rounded-lg text-gray-400 hover:bg-orange-50 hover:text-orange-500 transition-colors">
+                      <Printer size={15} />
+                    </button>
+                    <button title="Editar OS / Serviços / Peças" onClick={() => setModal({ mode: 'edit', data: os })}
+                      className="p-2 rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors">
+                      <Pencil size={15} />
+                    </button>
+                    <button title="Remover"
+                      onClick={() => { if (confirm('Remover esta OS?')) remove.mutate(os.id) }}
+                      className="p-2 rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors">
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
 
-      {/* Modal: form */}
-      <Modal open={!!modal} title={modal?.data?.id ? 'Editar OS' : 'Nova Ordem de Serviço'}
+      {/* Modal: criar nova OS */}
+      <Modal open={!!modal && !modal.data?.id} title="Nova Ordem de Serviço"
         onClose={() => setModal(null)} size="lg">
-        {modal && (
+        {modal && !modal.data?.id && (
           <OrderForm defaultValues={modal.data} onSubmit={d => save.mutate(d)} loading={save.isPending} />
         )}
       </Modal>
 
-      {/* Modal: itens */}
-      <Modal open={!!itemsModal} title="Itens da OS"
-        onClose={() => setItemsModal(null)} size="xl">
-        {itemsModal && <ItemsPanel order={itemsModal} onClose={() => setItemsModal(null)} />}
-      </Modal>
+      {/* Modal: editar OS existente (abas unificadas) */}
+      {modal?.data?.id && (
+        <OSModalEditar
+          order={modal.data}
+          onSave={d => save.mutate(d)}
+          saving={save.isPending}
+          onClose={() => setModal(null)}
+        />
+      )}
 
       {/* Modal: impressão */}
       <Modal open={!!printModal} title="Pré-visualização de impressão"

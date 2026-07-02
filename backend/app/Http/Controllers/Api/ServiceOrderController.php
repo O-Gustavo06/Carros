@@ -94,6 +94,8 @@ class ServiceOrderController extends Controller
             $data['closed_at'] = now();
         }
 
+        $statusAnterior = $serviceOrder->status_label ?? $serviceOrder->status;
+
         $serviceOrder->update([
             'status'      => $data['status'] ?? $serviceOrder->status,
             'km_entrada'  => $data['mileage_at_entry'] ?? $serviceOrder->mileage_at_entry,
@@ -102,6 +104,32 @@ class ServiceOrderController extends Controller
             'valor_total' => isset($data['total']) ? $data['total'] : $serviceOrder->valor_total,
             'data_saida'  => $data['closed_at'] ?? ($data['status'] ?? null) === 'Concluída' ? ($serviceOrder->closed_at ?? now()) : $serviceOrder->closed_at,
         ]);
+
+        // Ao mudar para "Em andamento": baixa estoque das peças ainda não baixadas
+        $novoStatus = $data['status'] ?? null;
+        if ($novoStatus === 'Em andamento' && $statusAnterior !== 'Em andamento') {
+            $pecasPendentes = DB::table('os_pecas')
+                ->where('ordem_servico_id', $serviceOrder->id)
+                ->where('estoque_baixado', false)
+                ->whereNotNull('estoque_id')
+                ->get();
+
+            foreach ($pecasPendentes as $peca) {
+                $produto = Estoque::find($peca->estoque_id);
+                if ($produto) {
+                    $baixou = EstoqueService::saida(
+                        produto:        $produto,
+                        quantidade:     (int) ceil($peca->quantidade ?? 1),
+                        motivo:         'Peça usada em OS #' . $serviceOrder->id,
+                        referenciaTipo: 'os',
+                        referenciaId:   $serviceOrder->id
+                    );
+                    if ($baixou) {
+                        DB::table('os_pecas')->where('id', $peca->id)->update(['estoque_baixado' => true]);
+                    }
+                }
+            }
+        }
 
         // ── Integração: ao concluir a OS ──────────────────────────────────────
         if (($data['status'] ?? null) === 'Concluída' && isset($data['closed_at'])) {
@@ -125,9 +153,10 @@ class ServiceOrderController extends Controller
     // ── Lógica de finalização ─────────────────────────────────────────────────
     private function finalizarOS(ServiceOrder $serviceOrder): void
     {
-        // 1. Baixa estoque de cada peça com estoque_id vinculado
+        // 1. Baixa estoque apenas das peças ainda não baixadas
         $pecas = DB::table('os_pecas')
             ->where('ordem_servico_id', $serviceOrder->id)
+            ->where('estoque_baixado', false)
             ->whereNotNull('estoque_id')
             ->get();
 

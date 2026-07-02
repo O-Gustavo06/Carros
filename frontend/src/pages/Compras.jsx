@@ -144,7 +144,7 @@ function CompraDetail({ id, onClose }) {
         </div>
       </div>
 
-      <div className="border border-gray-100 rounded-xl overflow-hidden">
+      <div className="border border-gray-100 rounded-xl overflow-hidden overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-gray-50 text-xs text-gray-400 uppercase tracking-wide border-b">
@@ -231,7 +231,7 @@ export default function Compras() {
         {isLoading ? <PageSpinner /> : compras.length === 0 ? (
           <EmptyState message="Nenhuma compra registrada ainda." />
         ) : (
-          <table className="w-full">
+          <div className="overflow-x-auto"><table className="w-full">
             <thead>
               <tr className="text-left text-sm text-slate-400 border-b border-gray-100">
                 <th className="px-7 py-4 font-semibold">Nº</th>
@@ -276,7 +276,7 @@ export default function Compras() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </div>
 

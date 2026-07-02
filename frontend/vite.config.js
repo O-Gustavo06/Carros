@@ -6,6 +6,8 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
+    host: '0.0.0.0',
+    allowedHosts: ['laconical-unslammed-myesha.ngrok-free.dev'],
     proxy: {
       '/api': {
         target: 'http://localhost:8000',

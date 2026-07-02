@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\ServiceOrder;
+use App\Models\Estoque;
+use App\Services\EstoqueService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -67,6 +69,24 @@ class ServiceItemController extends Controller
                 'valor_unitario'   => $data['unit_price'],
                 'created_at'       => now(),
             ]);
+
+            // Baixa estoque imediatamente se a OS estiver "Em andamento"
+            $estoqueId = $data['estoque_id'] ?? null;
+            if ($estoqueId && $serviceOrder->status === 'Em andamento') {
+                $produto = Estoque::find($estoqueId);
+                if ($produto) {
+                    $baixou = EstoqueService::saida(
+                        produto:        $produto,
+                        quantidade:     (int) ceil($data['quantity']),
+                        motivo:         'Peça usada em OS #' . $serviceOrder->id,
+                        referenciaTipo: 'os',
+                        referenciaId:   $serviceOrder->id
+                    );
+                    if ($baixou) {
+                        DB::table('os_pecas')->where('id', $itemId)->update(['estoque_baixado' => true]);
+                    }
+                }
+            }
 
             $itemKey = 'peca:' . $itemId;
         }
@@ -147,6 +167,27 @@ class ServiceItemController extends Controller
                 ->where('ordem_servico_id', $serviceOrder->id)
                 ->delete();
         } else {
+            $osPeca = DB::table('os_pecas')
+                ->where('id', $itemId)
+                ->where('ordem_servico_id', $serviceOrder->id)
+                ->first();
+
+            abort_unless($osPeca, 404);
+
+            // Restaura estoque se já havia sido baixado
+            if ($osPeca->estoque_baixado && $osPeca->estoque_id) {
+                $produto = Estoque::find($osPeca->estoque_id);
+                if ($produto) {
+                    EstoqueService::entrada(
+                        produto:        $produto,
+                        quantidade:     (int) ceil($osPeca->quantidade ?? 1),
+                        motivo:         'Remoção de peça da OS #' . $serviceOrder->id,
+                        referenciaTipo: 'os',
+                        referenciaId:   $serviceOrder->id
+                    );
+                }
+            }
+
             DB::table('os_pecas')
                 ->where('id', $itemId)
                 ->where('ordem_servico_id', $serviceOrder->id)
